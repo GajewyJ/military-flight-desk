@@ -5,6 +5,7 @@ import { GeneratedFlightPlan, FlightWaypoint, Airport, AirportWeather } from '..
 import { destinationPoint } from '../utils/geo';
 import { isDraggableWaypoint } from '../utils/routeEdit';
 import { ROUTE_SHAPE_LABELS } from '../utils/routeShapes';
+import { trackingRoute } from '../utils/exportCommon';
 import { DataRow, Tape, cx } from './ui';
 import { useUnits } from '../hooks/useUnits';
 import type { LiveFlightView } from '../hooks/useLiveFlight';
@@ -181,7 +182,14 @@ const LiveHud: React.FC<{ live: LiveFlightView }> = ({ live }) => {
         {live.voice.available && !live.voice.enabled ? ' \u00b7 VOICE OFF' : ''}
       </div>
       {live.lastAlert && <div className="font-bold text-accent">{'\u25b6'} {live.lastAlert}</div>}
-      {progress ? (
+      {progress?.routeComplete ? (
+        <>
+          <div className="font-bold">ROUTE COMPLETE &middot; fly the landing circuit</div>
+          <div>
+            ALT {U.alt(sample.altMslFt)} &middot; RADAR {U.alt(sample.aglFt)} &middot; GS {U.speed(sample.groundSpeedKts)}
+          </div>
+        </>
+      ) : progress ? (
         <>
           <div>
             NEXT <b>{progress.next.name}</b> {U.dist(progress.distToNextNm)} &middot; {formatEte(progress.eteToNextSec)}
@@ -406,6 +414,26 @@ export const TacticalRoutePlotter: React.FC<TacticalRoutePlotterProps> = ({
       marker.addTo(group);
       markersRef.current.set(wp.id, marker);
     });
+
+    // The arrival fix: where the flight plan files and the live tracking end, before the landing circuit
+    const arrival = trackingRoute(plan).waypoints.find((w) => w.name === 'ARRIVAL FIX');
+    if (arrival) {
+      const arrivalMarker = L.marker([arrival.lat, arrival.lon], {
+        icon: L.divIcon({
+          html: `<div class="mfd-wp">${symbolSvg('fix')}<span class="mfd-wp-label">ARRIVAL FIX</span></div>`,
+          className: 'mfd-wp-icon',
+          iconSize: [22, 22],
+          iconAnchor: [11, 11],
+        }),
+        zIndexOffset: 100,
+      });
+      arrivalMarker.bindTooltip('ARRIVAL FIX: the last fix of the flight plan files and of the live tracking. Fly the landing circuit from here.', {
+        direction: 'top',
+        offset: [0, -8],
+      });
+      arrivalMarker.addTo(group);
+      markersRef.current.set(arrival.id, arrivalMarker);
+    }
 
     if (fittedKeyRef.current !== planKey) {
       fittedKeyRef.current = planKey;

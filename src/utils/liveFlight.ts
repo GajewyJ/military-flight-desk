@@ -15,6 +15,8 @@ const EARTH_RADIUS_NM = 3440.065;
 const ARRIVE_NM = 1.5;
 /** The nearest leg is searched again when the aircraft is farther than this from the leg it is on (NM). */
 const RESYNC_NM = 10;
+/** From the last leg, the nearest leg is only searched again when the aircraft is this far (NM) from the route. */
+const TERMINAL_RESYNC_NM = 25;
 /** Further than this from the planned track is "off track" (NM). */
 export const OFF_TRACK_NM = 3;
 
@@ -52,6 +54,10 @@ export interface LiveProgress {
   aglState: AglState;
   /** Corridor legs: flying well above the planned altitude. */
   tooHigh: boolean;
+  /** The last fix of the route (the arrival fix) is reached: the rest, the landing circuit, is flown by eye. */
+  routeComplete: boolean;
+  /** Where the aircraft is along the route, as in the nav log (NM). */
+  routeDistNm: number;
 }
 
 interface LegGeometry {
@@ -133,9 +139,20 @@ function nearestLeg(wps: FlightWaypoint[], lat: number, lon: number, hint?: LegH
 export function trackLeg(wps: FlightWaypoint[], lat: number, lon: number, prev?: number, hint?: LegHint): number {
   const n = wps.length;
   if (prev === undefined || prev < 1 || prev > n - 1) return nearestLeg(wps, lat, lon, hint);
+  const here = { lat, lon };
+  if (prev === n - 1) {
+    // The last leg ends at the arrival fix, the end of the route. The landing circuit that follows lies around the airfield,
+    // on top of the legs of the departure: it must not take the aircraft back to them. Only a flight far from the route
+    // (restarted somewhere else) is found anew.
+    const dLast = pointToSegmentDistanceNm(here, wps[n - 2], wps[n - 1]);
+    if (dLast > TERMINAL_RESYNC_NM) {
+      const near = nearestLeg(wps, lat, lon, hint);
+      if (pointToSegmentDistanceNm(here, wps[near - 1], wps[near]) < dLast - 10) return near;
+    }
+    return n - 1;
+  }
   let i = prev;
   while (i < n - 1 && passed(wps[i - 1], wps[i], lat, lon)) i++;
-  const here = { lat, lon };
   if (pointToSegmentDistanceNm(here, wps[i - 1], wps[i]) > RESYNC_NM) {
     const near = nearestLeg(wps, lat, lon, hint);
     if (pointToSegmentDistanceNm(here, wps[near - 1], wps[near]) < pointToSegmentDistanceNm(here, wps[i - 1], wps[i]) - 5) return near;
@@ -170,6 +187,18 @@ export function computeProgress(plan: GeneratedFlightPlan, sample: SimSample, pr
   const crossTrackNm =
     g.alongNm < 0 && legIndex >= 2 ? legGeometry(wps[legIndex - 2], a, sample.lat, sample.lon).crossNm : g.crossNm;
   const frac = g.lenNm > 0 ? Math.max(0, Math.min(1, g.alongNm / g.lenNm)) : 1;
+
+  // Where the aircraft is along the route. In the stretch before a fix where the next leg is already taken (see ARRIVE_NM) it
+  // is still measured on the leg it is on, so a sharp turn does not make the distance jump ahead and fall back again
+  let routeDistNm = a.cumulativeDistNm + frac * (b.cumulativeDistNm - a.cumulativeDistNm);
+  if (legIndex >= 2) {
+    const before = wps[legIndex - 2];
+    const gPrev = legGeometry(before, a, sample.lat, sample.lon);
+    if (gPrev.alongNm < gPrev.lenNm - 0.3 && calculateDistanceNm(sample.lat, sample.lon, a.lat, a.lon) < ARRIVE_NM + 0.01) {
+      const pf = gPrev.lenNm > 0 ? Math.max(0, Math.min(1, gPrev.alongNm / gPrev.lenNm)) : 1;
+      routeDistNm = before.cumulativeDistNm + pf * (a.cumulativeDistNm - before.cumulativeDistNm);
+    }
+  }
 
   const distToNextNm = calculateDistanceNm(sample.lat, sample.lon, b.lat, b.lon);
   const eteToNextSec = sample.groundSpeedKts >= 30 ? Math.round((distToNextNm / sample.groundSpeedKts) * 3600) : null;
@@ -224,6 +253,8 @@ export function computeProgress(plan: GeneratedFlightPlan, sample: SimSample, pr
     criticalAglFt,
     aglState,
     tooHigh: monitored && corridorLeg && altDeltaFt > HIGH_ABOVE_PLAN_FT,
+    routeComplete: legIndex === wps.length - 1 && passed(a, b, sample.lat, sample.lon),
+    routeDistNm,
   };
 }
 
@@ -238,4 +269,30 @@ export function appendTrail(
   if (last && calculateDistanceNm(last[0], last[1], sample.lat, sample.lon) < minStepNm) return trail;
   const next = [...trail, [sample.lat, sample.lon] as [number, number]];
   return next.length > maxPoints ? next.slice(next.length - maxPoints) : next;
+}
+
+/**
+ * The progress once the route is complete (the arrival fix was reached): it stays at the end of the route whatever the
+ * aircraft does next. The landing circuit is flown by eye around the airfield, where the route has nothing to follow:
+ * there is no next leg, no distance from the track and no radar check any more.
+ */
+export function completeProgress(plan: GeneratedFlightPlan, progress: LiveProgress): LiveProgress {
+  const last = plan.waypoints.length - 1;
+  const end = plan.waypoints[last];
+  return {
+    ...progress,
+    legIndex: last,
+    next: end,
+    routeComplete: true,
+    routeDistNm: end.cumulativeDistNm,
+    eteToNextSec: null,
+    crossTrackNm: 0,
+    offTrack: false,
+    monitored: false,
+    plannedAglFt: null,
+    lowAglFt: null,
+    criticalAglFt: null,
+    aglState: 'none',
+    tooHigh: false,
+  };
 }

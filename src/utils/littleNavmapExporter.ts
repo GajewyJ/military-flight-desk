@@ -1,5 +1,5 @@
 import { GeneratedFlightPlan } from '../types/flightDesk';
-import { exportRouteEnd, lowLevelCruiseAltitudeFt, uniqueIdent, type PlanExportOptions } from './exportCommon';
+import { exportWaypoints, lowLevelCruiseAltitudeFt, uniqueIdent, type PlanExportOptions } from './exportCommon';
 
 function escapeXml(unsafe: string): string {
   if (!unsafe) return '';
@@ -55,13 +55,12 @@ export function generateLittleNavmapXml(plan: GeneratedFlightPlan, options?: Pla
   const isoDate = new Date().toISOString();
 
   const usedIdents = new Set<string>();
-  // The route ends at the airfield or, by default, at the final fix before it (see PlanExportOptions)
-  const end = exportRouteEnd(plan, options);
-  const waypointsXml = plan.waypoints
-    .slice(0, end.lastIndex + 1)
+  // The route ends at the airfield or, by default, on the way home before the landing circuit (see PlanExportOptions)
+  const route = exportWaypoints(plan, options);
+  const waypointsXml = route.waypoints
     .map((wp, idx) => {
       const isFirst = idx === 0;
-      const isLast = end.endsAtAirport && idx === end.lastIndex;
+      const isLast = route.endsAtAirport && idx === route.waypoints.length - 1;
       const isAirport = isFirst || isLast;
 
       let ident = '';

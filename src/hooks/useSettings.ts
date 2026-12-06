@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { DEFAULT_UNITS, parseUnits, type Units } from '../utils/units';
+import { parseRunwayFixes, type RunwayFixes } from '../utils/runwayFixes';
 
 export type Theme = 'day' | 'night';
 
@@ -17,8 +18,10 @@ export interface Settings {
   simulator: Simulator;
   /** Spoken alerts of the live link to the simulator (Windows app). */
   voiceAlerts: boolean;
-  /** Exported flight plans (MSFS, Little Navmap) end at the final fix before the airfield instead of on it. */
+  /** Exported flight plans (MSFS, Little Navmap) end at the arrival fix on the way home instead of on the airfield. */
   planEndsBeforeAirfield: boolean;
+  /** Runway numbers of the pilot that differ from the data of the app (the simulator has another number), per airfield. */
+  runwayFixes: RunwayFixes;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -28,13 +31,14 @@ export const DEFAULT_SETTINGS: Settings = {
   simulator: '2024',
   voiceAlerts: true,
   planEndsBeforeAirfield: true,
+  runwayFixes: {},
 };
 
 const STORAGE_KEY = 'mfd.settings';
 
 /** A fresh copy of the defaults (the units object included). */
 function defaults(): Settings {
-  return { ...DEFAULT_SETTINGS, units: { ...DEFAULT_UNITS } };
+  return { ...DEFAULT_SETTINGS, units: { ...DEFAULT_UNITS }, runwayFixes: {} };
 }
 
 /** Reads saved settings; anything missing or invalid falls back to the defaults. */
@@ -49,6 +53,7 @@ export function parseSettings(raw: string | null): Settings {
       simulator: data?.simulator === '2020' ? '2020' : '2024',
       voiceAlerts: data?.voiceAlerts !== false,
       planEndsBeforeAirfield: data?.planEndsBeforeAirfield !== false,
+      runwayFixes: parseRunwayFixes(data?.runwayFixes),
     };
   } catch {
     return defaults();

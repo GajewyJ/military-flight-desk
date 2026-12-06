@@ -4,6 +4,7 @@ import type { LiveFlightView } from '../hooks/useLiveFlight';
 import { useUnits } from '../hooks/useUnits';
 import { useSimConnect } from '../hooks/useSimConnect';
 import { computeDebrief } from '../utils/debrief';
+import { trackingRoute } from '../utils/exportCommon';
 import { OFF_TRACK_NM } from '../utils/liveFlight';
 import { trackFileName, trackToGpx, trackToKml } from '../utils/trackExport';
 
@@ -56,7 +57,8 @@ export const FlightDebrief: React.FC<FlightDebriefProps> = ({ plan, flight, note
   const open = flight.debriefOpen;
 
   // The figures are worked out when the dialog opens; open it again for the latest of a flight in progress
-  const debrief = useMemo(() => (open ? computeDebrief(plan, flight.getPoints()) : null), [open, plan, flight]);
+  // (against the route that was tracked: up to the arrival fix, before the landing circuit)
+  const debrief = useMemo(() => (open ? computeDebrief(trackingRoute(plan), flight.getPoints()) : null), [open, plan, flight]);
 
   useEffect(() => {
     if (!open) return;

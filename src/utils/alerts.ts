@@ -10,7 +10,7 @@ import type { AglState, LiveProgress } from './liveFlight';
  * chatter. Pure: the speaking itself is in speech.ts.
  */
 
-export type AlertKind = 'critical' | 'low' | 'off_track' | 'back_on_track' | 'high' | 'waypoint';
+export type AlertKind = 'critical' | 'low' | 'off_track' | 'back_on_track' | 'high' | 'waypoint' | 'route_end';
 
 export interface Alert {
   kind: AlertKind;
@@ -23,14 +23,18 @@ export interface AlertState {
   aglState: AglState;
   offTrack: boolean;
   high: boolean;
-  /** The leg of the previous reading; waypoints are announced when it moves on. */
+  /** The route was complete at the previous reading. */
+  complete: boolean;
+  /** The leg of the previous reading. */
   leg: number | undefined;
+  /** The leg whose end waypoint (and the heading after it) was announced last, so each waypoint is announced once. */
+  announced: number | undefined;
   /** When each kind of alert was last spoken (ms). */
   last: Partial<Record<AlertKind, number>>;
 }
 
 export function initialAlertState(): AlertState {
-  return { aglState: 'none', offTrack: false, high: false, leg: undefined, last: {} };
+  return { aglState: 'none', offTrack: false, high: false, complete: false, leg: undefined, announced: undefined, last: {} };
 }
 
 /** Distances and heights as they are spoken, in the units chosen in Settings. */
@@ -41,8 +45,15 @@ export interface SpeechFormat {
 
 /** How long a warning that is still going on waits before it is spoken again (ms). */
 export const REPEAT_MS = { critical: 8000, low: 20000, off_track: 30000, high: 30000 } as const;
-/** A turn at a waypoint is announced from this size on (degrees). */
-export const ANNOUNCE_TURN_DEG = 25;
+/**
+ * A waypoint is announced this many seconds before it is reached, at the present ground speed, with the heading to fly
+ * after it: enough to hear it and prepare the turn, whatever the speed.
+ */
+export const ANNOUNCE_LEAD_S = 25;
+/** ...but never closer than this (NM): at low speed 25 seconds is only a mile or two, and the next leg is taken at 1.5 NM. */
+export const ANNOUNCE_MIN_NM = 2.2;
+/** A heading change from this size on is called as a turn, left or right; a smaller one just gives the heading (degrees). */
+export const ANNOUNCE_TURN_DEG = 10;
 
 const DIGITS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
 
@@ -86,6 +97,12 @@ export function nextAlerts(
     return { state: { ...state, aglState: 'none', offTrack: false, high: false, leg: progress?.legIndex ?? state.leg, last }, alerts };
   }
 
+  // The end of the route: the landing circuit is flown by eye, so nothing else is called from here on
+  if (progress.routeComplete) {
+    if (!state.complete) alerts.push({ kind: 'route_end', text: 'Arrival fix. Route complete. Fly the landing circuit.', priority: 1 });
+    return { state: { aglState: 'none', offTrack: false, high: false, complete: true, leg: progress.legIndex, announced: state.announced, last }, alerts };
+  }
+
   // Height above the ground
   if (progress.aglState === 'critical' && due('critical', state.aglState !== 'critical')) {
     alerts.push({ kind: 'critical', text: 'Too low. Pull up.', priority: 3 });
@@ -112,21 +129,23 @@ export function nextAlerts(
     last.high = nowMs;
   }
 
-  // A waypoint passed: its name if it is a main fix, and the turn if the route bends there
-  if (state.leg !== undefined && progress.legIndex > state.leg) {
-    const wps = plan.waypoints;
-    const passedIdx = progress.legIndex - 1;
-    const passed = wps[passedIdx];
-    const next = wps[progress.legIndex];
-    const parts: string[] = [];
-    if (passed && isLabelledWaypoint(passed, passedIdx, wps.length)) parts.push(speakableName(passed.name));
-    if (passed && next) {
-      const turn = angularDiffDeg(passed.bearingTrueDeg, next.bearingTrueDeg);
-      if (passedIdx > 0 && Math.abs(turn) >= ANNOUNCE_TURN_DEG) {
-        parts.push(`turn ${turn > 0 ? 'right' : 'left'}, heading ${spellHeading(next.bearingMagDeg)}`);
-      }
+  // The next waypoint, a little before it is reached: its name if it is a main fix, and the heading to fly after it (every
+  // waypoint gets one). Said once per waypoint; if the voice was busy it is tried again a second later while still ahead.
+  let announced = state.announced;
+  const wps = plan.waypoints;
+  const ahead = wps[progress.legIndex];
+  const after = wps[progress.legIndex + 1];
+  if (ahead && after && announced !== progress.legIndex) {
+    const leadNm = Math.max(ANNOUNCE_MIN_NM, (sample.groundSpeedKts * ANNOUNCE_LEAD_S) / 3600);
+    if (progress.distToNextNm <= leadNm) {
+      const parts: string[] = [];
+      if (isLabelledWaypoint(ahead, progress.legIndex, wps.length)) parts.push(speakableName(ahead.name));
+      const turn = angularDiffDeg(ahead.bearingTrueDeg, after.bearingTrueDeg);
+      const heading = `heading ${spellHeading(after.bearingMagDeg)}`;
+      parts.push(Math.abs(turn) >= ANNOUNCE_TURN_DEG ? `turn ${turn > 0 ? 'right' : 'left'}, ${heading}` : heading);
+      alerts.push({ kind: 'waypoint', text: parts.join(', '), priority: 1 });
+      announced = progress.legIndex;
     }
-    if (parts.length > 0) alerts.push({ kind: 'waypoint', text: parts.join(', '), priority: 1 });
   }
 
   return {
@@ -134,7 +153,9 @@ export function nextAlerts(
       aglState: progress.aglState,
       offTrack: progress.offTrack,
       high: progress.tooHigh,
+      complete: false,
       leg: progress.legIndex,
+      announced,
       last,
     },
     alerts,

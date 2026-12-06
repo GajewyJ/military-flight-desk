@@ -2,6 +2,7 @@ import { jsPDF } from 'jspdf';
 import type { GeneratedFlightPlan, FlightWaypoint, AirportWeather } from '../types/flightDesk';
 import { formatRunway } from './geo';
 import { isLabelledWaypoint, lowSections, niceTicks, profileScale, type ProfilePoint } from './altitudeProfile';
+import { trackingRoute } from './exportCommon';
 import { DEFAULT_UNITS, altValue, convertText, distValue, formatPressure, speedValue, unitLabels, type Units } from './units';
 
 type Rgb = [number, number, number];
@@ -859,7 +860,8 @@ export function generateKneeboardPdf(plan: GeneratedFlightPlan, options: Kneeboa
 
   // --- 3b. Altitude profile -------------------------------------------------------------------
   const profileH = 28;
-  drawAltitudeProfile(doc, P, plan, opts.terrain ?? null, MARGIN, y, CONTENT_W, profileH);
+  // (along the route that is flown: up to the arrival fix, before the landing circuit)
+  drawAltitudeProfile(doc, P, trackingRoute(plan), opts.terrain ?? null, MARGIN, y, CONTENT_W, profileH);
   drawTape(doc, P, 'ALTITUDE PROFILE', MARGIN + 1.8, y + 1.8, 6.5);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(6.3);

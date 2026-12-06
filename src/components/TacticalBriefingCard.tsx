@@ -11,6 +11,7 @@ import {
 } from '../utils/msfsExporter';
 import { downloadKneeboardPdf } from '../utils/kneeboardPdfExporter';
 import { fetchTerrainProfile } from '../utils/terrainService';
+import { trackingRoute } from '../utils/exportCommon';
 import { useSimConnect } from '../hooks/useSimConnect';
 import { Block, DataRow } from './ui';
 import { useUnits } from '../hooks/useUnits';
@@ -37,7 +38,7 @@ export const TacticalBriefingCard: React.FC<TacticalBriefingCardProps> = ({ plan
     setKneeboardBusy(true);
     try {
       const terrain = await Promise.race([
-        fetchTerrainProfile(plan).catch(() => null),
+        fetchTerrainProfile(trackingRoute(plan)).catch(() => null),
         new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 10000)),
       ]);
       downloadKneeboardPdf(plan, { theme: settings.theme, print: settings.kneeboard === 'print', units: settings.units, terrain });

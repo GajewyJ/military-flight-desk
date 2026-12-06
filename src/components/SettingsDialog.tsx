@@ -1,8 +1,9 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Block, Segmented, Tape } from './ui';
 import type { KneeboardStyle, Settings, Simulator, Theme } from '../hooks/useSettings';
 import type { Units } from '../utils/units';
 import { useEnglishVoice } from '../hooks/useEnglishVoice';
+import { BUILT_IN_RUNWAY_FIXES, fixFromNumbers, parseRunwayNumber, type RunwayFixes } from '../utils/runwayFixes';
 
 interface SettingsDialogProps {
   open: boolean;
@@ -25,6 +26,39 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ open, onClose, s
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const voice = useEnglishVoice();
+  // The form for a runway number fix
+  const [fixIcao, setFixIcao] = useState('');
+  const [fixFrom, setFixFrom] = useState('');
+  const [fixTo, setFixTo] = useState('');
+  const [fixError, setFixError] = useState<string | null>(null);
+  const userFixes: Array<[string, Record<string, string>]> = Object.entries<Record<string, string>>(settings.runwayFixes);
+  const builtInFixes: Array<[string, Record<string, string>]> = Object.entries<Record<string, string>>(BUILT_IN_RUNWAY_FIXES);
+
+  const addFix = () => {
+    const icao = fixIcao.trim().toUpperCase();
+    const from = parseRunwayNumber(fixFrom);
+    const to = parseRunwayNumber(fixTo);
+    if (!/^[A-Z0-9]{3,4}$/.test(icao)) return setFixError('Enter the airfield code, for example EPKS.');
+    if (from === null || to === null) return setFixError('Enter runway numbers from 01 to 36, for example 12 and 11.');
+    const next: RunwayFixes = { ...settings.runwayFixes, [icao]: fixFromNumbers(from, to) };
+    onChange({ runwayFixes: next });
+    setFixIcao('');
+    setFixFrom('');
+    setFixTo('');
+    setFixError(null);
+  };
+
+  const removeFix = (icao: string) => {
+    const rest: RunwayFixes = { ...settings.runwayFixes };
+    delete rest[icao];
+    onChange({ runwayFixes: rest });
+  };
+
+  const describeFix = (map: Record<string, string>) =>
+    Object.entries(map)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([from, to]) => `${from} \u2192 ${to}`)
+      .join(', ');
 
   useEffect(() => {
     if (!open) return;
@@ -126,8 +160,8 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ open, onClose, s
             <p className="mb-1.5 text-[12px] text-ink-2">
               These sorties take off and land at the same airfield. A plan that also ends with the landing circuit over the airfield
               starts and ends in the same place, which confuses the flight tracking of the simulator and of Little Navmap. Ending the
-              plan where the route leaves the low-level corridor for the airfield (10 to 15 NM out), before the landing circuit,
-              avoids that. You fly the circuit and land yourself.
+              plan on the way home, about 6 NM from the airfield (an "ARRIVAL FIX" on the planned route), before the landing
+              circuit, avoids that. You fly the circuit and land yourself.
             </p>
             <Segmented<'before' | 'at'>
               ariaLabel="Where the exported flight plan ends"
@@ -138,6 +172,74 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ open, onClose, s
                 { id: 'at', label: 'On the airfield' },
               ]}
             />
+          </Block>
+
+          <Block label="Runway numbers" hint="if MSFS has another number">
+            <p className="mb-1.5 text-[12px] text-ink-2">
+              The runway data of the app can have a number that MSFS does not have: for EPKS it says 12/30, MSFS has 11/29, and a
+              flight plan with 12 gets another runway in MSFS. Say here what the app shows and what MSFS has, and the plan, the
+              flight plan files and the kneeboard use the MSFS number. The other end follows (12 to 11 also makes 30 into 29).
+            </p>
+            <ul className="mb-2 text-[12px] font-mono space-y-0.5">
+              {builtInFixes
+                .filter(([icao]) => !settings.runwayFixes[icao])
+                .map(([icao, map]) => (
+                  <li key={`b${icao}`} className="text-ink-2">
+                    {icao}: {describeFix(map)} (built in)
+                  </li>
+                ))}
+              {userFixes.map(([icao, map]) => (
+                <li key={icao} className="flex items-center gap-2">
+                  <span>
+                    {icao}: {describeFix(map)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => removeFix(icao)}
+                    className="h-5 px-1.5 bg-panel text-ink border border-rule-strong text-[10px] font-semibold hover:bg-inset cursor-pointer"
+                    aria-label={`Remove the runway fix for ${icao}`}
+                  >
+                    REMOVE
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="flex flex-wrap items-center gap-1 font-mono text-[12px]">
+              <input
+                value={fixIcao}
+                onChange={(e) => setFixIcao(e.target.value)}
+                maxLength={4}
+                placeholder="EPKS"
+                aria-label="Airfield code"
+                className="w-16 h-7 px-1.5 bg-inset text-ink border border-rule-strong uppercase"
+              />
+              <span className="text-ink-2">app shows</span>
+              <input
+                value={fixFrom}
+                onChange={(e) => setFixFrom(e.target.value)}
+                maxLength={3}
+                placeholder="12"
+                aria-label="Runway number the app shows"
+                className="w-12 h-7 px-1.5 bg-inset text-ink border border-rule-strong"
+              />
+              <span className="text-ink-2">MSFS has</span>
+              <input
+                value={fixTo}
+                onChange={(e) => setFixTo(e.target.value)}
+                maxLength={3}
+                placeholder="11"
+                aria-label="Runway number MSFS has"
+                className="w-12 h-7 px-1.5 bg-inset text-ink border border-rule-strong"
+              />
+              <button
+                type="button"
+                onClick={addFix}
+                className="h-7 px-2 bg-panel text-ink border border-rule-strong font-semibold hover:bg-inset cursor-pointer"
+              >
+                ADD
+              </button>
+            </div>
+            {fixError && <p className="mt-1 text-[11px] text-alert">{fixError}</p>}
           </Block>
 
           <Block label="Kneeboard PDF" hint="print mode">

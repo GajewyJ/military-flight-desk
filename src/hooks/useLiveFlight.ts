@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SimLinkStatus, SimSample } from '../types/electronSim';
 import type { GeneratedFlightPlan } from '../types/flightDesk';
-import { appendTrail, computeProgress, type LiveProgress } from '../utils/liveFlight';
+import { appendTrail, completeProgress, computeProgress, type LiveProgress } from '../utils/liveFlight';
 import { appendProfileTrace, routeDistanceNm, type ProfileTracePoint } from '../utils/altitudeProfile';
 import { initialAlertState, nextAlerts, type SpeechFormat } from '../utils/alerts';
 import { createSystemSpeaker, type Speaker } from '../utils/speech';
 import { createFlightRecorder, type FlightPhase, type RecPoint } from '../utils/flightRecorder';
+import { trackingRoute } from '../utils/exportCommon';
 import { altValue, distValue, unitLabels, type Units } from '../utils/units';
 
 const STORAGE_KEY = 'mfd.livelink';
@@ -93,9 +94,12 @@ export function useLiveFlight(
   const [recorded, setRecorded] = useState(false);
   const [debriefOpen, setDebriefOpen] = useState(false);
 
-  const planRef = useRef(plan);
-  planRef.current = plan;
+  // The route that is followed ends at the arrival fix, before the landing circuit (see trackingRoute)
+  const planRef = useRef<GeneratedFlightPlan | null>(null);
+  planRef.current = plan ? trackingRoute(plan) : null;
   const legRef = useRef<number | undefined>(undefined);
+  // Set when the arrival fix was reached: the route stays complete until a new flight starts
+  const completeRef = useRef(false);
   const voiceRef = useRef(voiceEnabled);
   voiceRef.current = voiceEnabled;
 
@@ -122,6 +126,7 @@ export function useLiveFlight(
   const planKey = plan ? `${plan.sortieId}|${plan.callsign}|${plan.generatedAt}` : '';
   useEffect(() => {
     legRef.current = undefined;
+    completeRef.current = false;
     alertStateRef.current = initialAlertState();
     recorderRef.current.reset();
     recordedFlag.current = false;
@@ -146,8 +151,16 @@ export function useLiveFlight(
       // so a flight that begins where the last one ended (same airfield, the end of the route on top of its start) starts
       // on the first legs and not on the last ones
       const phaseBefore = recorderRef.current.phase();
-      if (phaseBefore !== 'airborne' && (s.onGround ? phaseBefore === 'idle' : true)) legRef.current = undefined;
-      const next = computeProgress(p, s, legRef.current);
+      if (phaseBefore !== 'airborne' && (s.onGround ? phaseBefore === 'idle' : true)) {
+        legRef.current = undefined;
+        completeRef.current = false;
+        alertStateRef.current = initialAlertState();
+      }
+      let next = computeProgress(p, s, legRef.current);
+      if (next) {
+        if (next.routeComplete) completeRef.current = true;
+        if (completeRef.current) next = completeProgress(p, next);
+      }
       legRef.current = next?.legIndex;
       setProgress(next);
       if (next) {
@@ -173,17 +186,24 @@ export function useLiveFlight(
       }
 
       // Spoken alerts
-      const result = nextAlerts(alertStateRef.current, { plan: p, sample: s, progress: next, nowMs: s.t, say: sayRef.current });
+      const alertsBefore = alertStateRef.current;
+      const result = nextAlerts(alertsBefore, { plan: p, sample: s, progress: next, nowMs: s.t, say: sayRef.current });
       alertStateRef.current = result.state;
       if (voiceRef.current && result.alerts.length > 0) {
         const speaker = speakerRef.current;
+        let spokenSomething = false;
         for (const alert of [...result.alerts].sort((a, b) => b.priority - a.priority)) {
           if (speaker?.speak(alert.text, alert.priority)) {
+            spokenSomething = true;
             setLastAlert(alert.text);
             window.clearTimeout(alertTimerRef.current);
             alertTimerRef.current = window.setTimeout(() => setLastAlert(null), 8000);
             break;
           }
+        }
+        // A waypoint call the voice was too busy for is tried again at the next reading, while the waypoint is still ahead
+        if (!spokenSomething && result.alerts.some((a) => a.kind === 'waypoint')) {
+          alertStateRef.current = { ...result.state, announced: alertsBefore.announced };
         }
       }
     });
@@ -207,6 +227,7 @@ export function useLiveFlight(
       setSample(null);
       setProgress(null);
       legRef.current = undefined;
+      completeRef.current = false;
       alertStateRef.current = initialAlertState();
       speakerRef.current?.cancel();
     }

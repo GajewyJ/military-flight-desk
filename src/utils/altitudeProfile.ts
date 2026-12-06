@@ -107,11 +107,9 @@ export function lowSections(plan: GeneratedFlightPlan, terrain: ProfilePoint[], 
 
 /** Where the aircraft is along the route (NM, as in the nav log) for a live reading. */
 export function routeDistanceNm(plan: GeneratedFlightPlan, progress: LiveProgress): number {
-  const prev = plan.waypoints[progress.legIndex - 1];
-  const next = plan.waypoints[progress.legIndex];
-  if (!prev || !next) return 0;
-  const frac = progress.legNm > 0 ? Math.max(0, Math.min(1, progress.alongNm / progress.legNm)) : 1;
-  return prev.cumulativeDistNm + frac * (next.cumulativeDistNm - prev.cumulativeDistNm);
+  const last = plan.waypoints[plan.waypoints.length - 1];
+  if (!last) return 0;
+  return Math.max(0, Math.min(last.cumulativeDistNm, progress.routeDistNm));
 }
 
 export interface ProfileTracePoint {

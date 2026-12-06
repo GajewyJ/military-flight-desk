@@ -1,4 +1,5 @@
 import { Airport } from '../types/flightDesk';
+import { BUILT_IN_RUNWAY_FIXES, fixRunwayItems, runwayFixesFor, type RunwayFixes } from '../utils/runwayFixes';
 
 // In-memory global MSFS database (loaded statically from /public/airports.json, /public/airports.csv, or IndexedDB)
 let globalAirportsList: Airport[] = [];
@@ -108,10 +109,34 @@ export async function loadRunwaysDatabase(): Promise<boolean> {
   return false;
 }
 
+// Runway numbers of the pilot that differ from the data (see runwayFixes.ts); the built-in fixes apply as well
+let userRunwayFixes: RunwayFixes = {};
+
+/**
+ * Sets the runway number fixes of the pilot. Airfields whose fixes changed show their runways anew (the runway list of an
+ * airfield is worked out once and kept).
+ */
+export function setRunwayFixes(fixes: RunwayFixes): void {
+  if (fixes === userRunwayFixes) return;
+  const affected = new Set([...Object.keys(userRunwayFixes), ...Object.keys(fixes), ...Object.keys(BUILT_IN_RUNWAY_FIXES)]);
+  userRunwayFixes = fixes;
+  for (const icao of affected) {
+    const apt = globalMap.get(icao);
+    if (apt) apt.runwayDesignator = undefined;
+  }
+}
+
+/** Puts a runway database in place directly (tests, or data that came another way than the file of the app). */
+export function setRunwaysDatabase(db: Record<string, RawRunwayItem[]>): void {
+  runwaysDatabaseMap = db;
+  runwaysDatabaseLoaded = true;
+}
+
 export function getAirportRealRunways(ident: string): RawRunwayItem[] | undefined {
   if (!ident) return undefined;
   const clean = ident.trim().toUpperCase();
-  return runwaysDatabaseMap[clean];
+  const items = runwaysDatabaseMap[clean];
+  return items ? fixRunwayItems(items, runwayFixesFor(clean, userRunwayFixes)) : undefined;
 }
 
 // Initial bootstrap trigger for the runways database

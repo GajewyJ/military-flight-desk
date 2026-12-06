@@ -1,5 +1,6 @@
 import { GeneratedFlightPlan } from '../types/flightDesk';
-import { exportRouteEnd, lowLevelCruiseAltitudeFt, uniqueIdent, type PlanExportOptions } from './exportCommon';
+import { exportWaypoints, lowLevelCruiseAltitudeFt, uniqueIdent, type PlanExportOptions } from './exportCommon';
+import type { FlightWaypoint } from '../types/flightDesk';
 
 function escapeXml(unsafe: string): string {
   if (!unsafe) return '';
@@ -123,13 +124,13 @@ export type MsfsVersion = '2020' | '2024';
  * Idents of the en-route (user) waypoints: everything between the first and last waypoint.
  * Both the MSFS 2020 and the MSFS 2024 export use this, so the two files name waypoints identically.
  */
-function enrouteIdents(plan: GeneratedFlightPlan, end: { lastIndex: number; endsAtAirport: boolean }): string[] {
+function enrouteIdents(waypoints: FlightWaypoint[], endsAtAirport: boolean): string[] {
   const usedIdents = new Set<string>();
   const idents: string[] = [];
   // Every waypoint between the airfield at the start and the end of the route (the end itself too, if it is a fix)
-  const stop = end.endsAtAirport ? end.lastIndex : end.lastIndex + 1;
+  const stop = endsAtAirport ? waypoints.length - 1 : waypoints.length;
   for (let idx = 1; idx < stop; idx++) {
-    const wp = plan.waypoints[idx];
+    const wp = waypoints[idx];
     idents.push(uniqueIdent(wp.ident || deriveMsfsWaypointIdent(wp.name, idx, wp.type), usedIdents, 6));
   }
   return idents;
@@ -172,14 +173,15 @@ export function generateMsfs2020PlnXml(plan: GeneratedFlightPlan, options?: Plan
 
   const title = `${plan.flightRules || 'VFR'} ${depAirport.ident} to ${destAirport.ident} (${plan.callsign})`;
 
-  // The route ends at the airfield or, by default, at the final fix before it (see PlanExportOptions)
-  const end = exportRouteEnd(plan, options);
-  const idents = enrouteIdents(plan, end);
-  const waypointsXml = plan.waypoints
-    .slice(0, end.lastIndex + 1)
+  // The route goes to the arrival fix on the way home, before the landing circuit (see PlanExportOptions), or all the way
+  // round; either way the file ends with the destination airport, which MSFS 2020 needs to open the plan correctly
+  const route = exportWaypoints(plan, options);
+  const list = route.endsAtAirport ? route.waypoints : [...route.waypoints, route.destination];
+  const idents = enrouteIdents(list, true);
+  const waypointsXml = list
     .map((wp, idx) => {
       const isFirst = idx === 0;
-      const isLast = end.endsAtAirport && idx === end.lastIndex;
+      const isLast = idx === list.length - 1;
 
       if (isFirst) {
         return `        <ATCWaypoint id="${escapeXml(depAirport.ident)}">
@@ -283,10 +285,10 @@ export function generateMsfs2024PlnXml(plan: GeneratedFlightPlan, options?: Plan
   // Departure and recovery both use the same active runway of the operating airfield.
   const runway = parseRunwayFor2024(plan.departureWeather?.activeRunway);
 
-  const end = exportRouteEnd(plan, options);
-  const idents = enrouteIdents(plan, end);
-  const enrouteXml = plan.waypoints
-    .slice(1, end.endsAtAirport ? -1 : end.lastIndex + 1)
+  const route = exportWaypoints(plan, options);
+  const idents = enrouteIdents(route.waypoints, route.endsAtAirport);
+  const enrouteXml = route.waypoints
+    .slice(1, route.endsAtAirport ? -1 : undefined)
     .map((wp, i) => {
       const ident = escapeXml(idents[i]);
       return `        <ATCWaypoint id="${ident}">

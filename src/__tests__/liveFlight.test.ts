@@ -43,6 +43,20 @@ function flyAlong(plan: GeneratedFlightPlan, stepNm: number, offsetNm = 0): Arra
 const lowLevel = (cls: 'fighter_jet' | 'cargo' = 'fighter_jet') =>
   generateMilitaryFlightPlan(eplk, 'low_level_mtr', 'medium', undefined, getNeutralWeather(eplk), undefined, cls);
 
+
+/** A low-level plan with a long leg between two corridor fixes (a plan can have only turn points and short legs). */
+function planWithLongLeg(): { plan: GeneratedFlightPlan; i: number } {
+  for (let n = 0; n < 40; n++) {
+    const plan = lowLevel();
+    const i = plan.waypoints.findIndex((w, k) => k > 3 && w.type === 'CHECKPOINT' && plan.waypoints[k - 1].type === 'CHECKPOINT' && w.legDistNm > 12);
+    if (i > 0) return { plan, i };
+  }
+  throw new Error('no plan with a long leg');
+}
+
+const legHeading = (plan: GeneratedFlightPlan, i: number) =>
+  calculateBearingDeg(plan.waypoints[i - 1].lat, plan.waypoints[i - 1].lon, plan.waypoints[i].lat, plan.waypoints[i].lon);
+
 describe('legGeometry', () => {
   const mk = (lat: number, lon: number): FlightWaypoint =>
     ({ lat, lon, altFt: 0 }) as unknown as FlightWaypoint;
@@ -82,14 +96,18 @@ describe('computeProgress', () => {
   }
 
   it('shows the side and size of the offset from the track', () => {
-    const plan = lowLevel();
-    const i = plan.waypoints.findIndex((w) => w.name.startsWith('CP ') && w.legDistNm > 12);
+    const { plan, i } = planWithLongLeg();
     const pts = flyAlong(plan, 1).filter((p) => p.leg === i);
     const mid = pts[Math.floor(pts.length / 2)];
-    const right = computeProgress(plan, sample(...(Object.values(destinationPoint(mid.lat, mid.lon, 2, (calculateBearingDeg(plan.waypoints[i - 1].lat, plan.waypoints[i - 1].lon, plan.waypoints[i].lat, plan.waypoints[i].lon) + 90) % 360)) as [number, number])), i) as LiveProgress;
+    const brg = legHeading(plan, i);
+    const side = (nm: number, deg: number) => {
+      const p = destinationPoint(mid.lat, mid.lon, nm, (brg + deg) % 360);
+      return computeProgress(plan, sample(p.lat, p.lon, { headingTrueDeg: brg }), i) as LiveProgress;
+    };
+    const right = side(2, 90);
     expect(right.crossTrackNm).toBeGreaterThan(1.5);
     expect(right.offTrack).toBe(false);
-    const far = computeProgress(plan, sample(...(Object.values(destinationPoint(mid.lat, mid.lon, 5, (calculateBearingDeg(plan.waypoints[i - 1].lat, plan.waypoints[i - 1].lon, plan.waypoints[i].lat, plan.waypoints[i].lon) + 270) % 360)) as [number, number])), i) as LiveProgress;
+    const far = side(5, 270);
     expect(far.crossTrackNm).toBeLessThan(-4);
     expect(far.offTrack).toBe(true);
   });
@@ -106,9 +124,12 @@ describe('computeProgress', () => {
   it('finds the nearest leg again when the flight is restarted far from where it was', () => {
     const plan = lowLevel();
     const pts = flyAlong(plan, 1);
-    const midRoute = pts[Math.floor(pts.length * 0.55)];
-    const p = computeProgress(plan, sample(midRoute.lat, midRoute.lon), 2) as LiveProgress;
-    expect(p.legIndex).toBe(midRoute.leg);
+    // In the middle of a leg in the middle of the route, heading along it (on a fix itself two legs are equally near)
+    const midLeg = pts[Math.floor(pts.length * 0.55)].leg;
+    const onLeg = pts.filter((p) => p.leg === midLeg);
+    const here = onLeg[Math.floor(onLeg.length / 2)];
+    const p = computeProgress(plan, sample(here.lat, here.lon, { headingTrueDeg: legHeading(plan, midLeg) }), 2) as LiveProgress;
+    expect(p.legIndex).toBe(midLeg);
     expect(trackLeg(plan.waypoints, pts[3].lat, pts[3].lon)).toBeLessThanOrEqual(3);
   });
 
@@ -124,9 +145,14 @@ describe('computeProgress', () => {
     // And on the leg before, with no earlier reading: also at the start
     const atStart = computeProgress(plan, sample(w[0].lat, w[0].lon, { onGround: true, groundSpeedKts: 0, aglFt: 0 })) as LiveProgress;
     expect(atStart.legIndex).toBeLessThanOrEqual(2);
-    // A reading far out on the route is still found by its position
-    const far = flyAlong(plan, 1)[Math.floor(flyAlong(plan, 1).length * 0.5)];
-    expect(computeProgress(plan, sample(far.lat, far.lon)) !.legIndex).toBe(far.leg);
+    // A reading far out on the route is still found by its position: in the middle of a leg, heading along it (at the very
+    // end of a leg, on the fix itself, the next leg is as near as the one before, and either is right)
+    const all = flyAlong(plan, 1);
+    const midLeg = all[Math.floor(all.length * 0.5)].leg;
+    const onLeg = all.filter((p) => p.leg === midLeg);
+    const far = onLeg[Math.floor(onLeg.length / 2)];
+    const heading = calculateBearingDeg(plan.waypoints[midLeg - 1].lat, plan.waypoints[midLeg - 1].lon, plan.waypoints[midLeg].lat, plan.waypoints[midLeg].lon);
+    expect(computeProgress(plan, sample(far.lat, far.lon, { headingTrueDeg: heading }))!.legIndex).toBe(midLeg);
   });
 
   it('keeps the last leg after landing, once the flight was flown (the leg of the reading before is known)', () => {

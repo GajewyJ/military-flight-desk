@@ -3,6 +3,7 @@ import type { GeneratedFlightPlan } from '../types/flightDesk';
 import type { LiveFlightView } from '../hooks/useLiveFlight';
 import { useUnits } from '../hooks/useUnits';
 import { fetchTerrainProfile } from '../utils/terrainService';
+import { trackingRoute } from '../utils/exportCommon';
 import {
   isLabelledWaypoint,
   lowSections,
@@ -38,8 +39,10 @@ function readOpen(): boolean {
 }
 
 /** Altitude profile under the map: the terrain, the planned altitude along the route and, with the live link, the aircraft. */
-export const AltitudeProfile: React.FC<AltitudeProfileProps> = ({ plan, live, activeWpId, onActiveWpChange }) => {
+export const AltitudeProfile: React.FC<AltitudeProfileProps> = ({ plan: fullPlan, live, activeWpId, onActiveWpChange }) => {
   const U = useUnits();
+  // The profile follows the route that is tracked: up to the arrival fix, before the landing circuit (see trackingRoute)
+  const plan = useMemo(() => trackingRoute(fullPlan), [fullPlan]);
   const [open, setOpen] = useState<boolean>(readOpen);
   const [terrain, setTerrain] = useState<TerrainState>({ key: '', status: 'loading', points: [] });
   const [width, setWidth] = useState(800);

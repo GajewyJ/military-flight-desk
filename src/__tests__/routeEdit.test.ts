@@ -22,6 +22,18 @@ afterEach(() => {
 const lowLevel = (cls: 'fighter_jet' | 'cargo' = 'fighter_jet'): GeneratedFlightPlan =>
   generateMilitaryFlightPlan(eplk, 'low_level_mtr', 'medium', undefined, getNeutralWeather(eplk), undefined, cls);
 
+// A checkpoint that can be moved a few NM: draggable, with long legs on both sides (a plan can have only turn points a few NM
+// apart, where a move of a few NM would come within 1 NM of a neighbour and be refused, which is right but not what is tested)
+const pickCheckpoint = (p: GeneratedFlightPlan) =>
+  p.waypoints.findIndex((w, i) => w.type === 'CHECKPOINT' && i > 2 && isDraggableWaypoint(p, i) && w.legDistNm > 8 && (p.waypoints[i + 1]?.legDistNm ?? 0) > 8);
+const planWithMovable = (cls: 'fighter_jet' | 'cargo' = 'fighter_jet'): GeneratedFlightPlan => {
+  for (let n = 0; n < 40; n++) {
+    const p = lowLevel(cls);
+    if (pickCheckpoint(p) > 0) return p;
+  }
+  throw new Error('no plan with a movable checkpoint');
+};
+
 describe('isDraggableWaypoint', () => {
   it('allows the corridor fixes and nothing around the runways', () => {
     for (const cls of ['fighter_jet', 'cargo'] as const) {
@@ -49,10 +61,8 @@ describe('isDraggableWaypoint', () => {
 });
 
 describe('moveWaypoint', () => {
-  const pickCheckpoint = (p: GeneratedFlightPlan) => p.waypoints.findIndex((w, i) => w.type === 'CHECKPOINT' && i > 2 && isDraggableWaypoint(p, i));
-
   it('recalculates the two legs, the totals and the headings named in the remarks', () => {
-    const p = lowLevel();
+    const p = planWithMovable();
     const before = JSON.parse(JSON.stringify(p)) as GeneratedFlightPlan;
     const i = pickCheckpoint(p);
     const w = p.waypoints[i];
@@ -92,7 +102,7 @@ describe('moveWaypoint', () => {
   });
 
   it('refuses to move the airfield, the departure, the recovery or a waypoint next to its neighbour', () => {
-    const p = lowLevel();
+    const p = planWithMovable();
     expect(moveWaypoint(p, p.waypoints[0].id, 51, 19)).toBe(null);
     expect(moveWaypoint(p, p.waypoints[p.waypoints.length - 1].id, 51, 19)).toBe(null);
     expect(moveWaypoint(p, p.waypoints[1].id, 51, 19)).toBe(null);
@@ -107,7 +117,7 @@ describe('moveWaypoint', () => {
   });
 
   it('works for cargo plans too, move after move', () => {
-    let p = lowLevel('cargo');
+    let p = planWithMovable('cargo');
     for (let n = 0; n < 4; n++) {
       const i = pickCheckpoint(p);
       const w = p.waypoints[i];
@@ -129,8 +139,8 @@ describe('terrain step after a move', () => {
       const lons = q.searchParams.get('longitude')!.split(',').map(Number);
       return { ok: true, status: 200, json: async () => ({ elevation: lats.map((la, i) => terrainM(la, lons[i])) }) };
     });
-    const p = await applyTerrainAgl(lowLevel());
-    const i = p.waypoints.findIndex((w, k) => w.type === 'CHECKPOINT' && k > 2 && isDraggableWaypoint(p, k));
+    const p = await applyTerrainAgl(planWithMovable());
+    const i = pickCheckpoint(p);
     const w = p.waypoints[i];
     const to = destinationPoint(w.lat, w.lon, 4, 120);
     const moved = moveWaypoint(p, w.id, to.lat, to.lon) as GeneratedFlightPlan;

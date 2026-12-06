@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { generateMilitaryFlightPlan } from '../utils/routeGenerator';
 import { getNeutralWeather } from '../utils/weatherService';
 import { computeProgress, type LiveProgress } from '../utils/liveFlight';
+import { trackingRoute } from '../utils/exportCommon';
 import {
   initialAlertState,
   nextAlerts,
@@ -130,30 +131,88 @@ describe('nextAlerts', () => {
     expect(r.alerts[0].text).toContain('above plan');
   });
 
-  it('announces a main fix when it is passed, and a turn with the new heading', () => {
-    // Fly past each waypoint in turn: collect what is said
-    const spoken: string[] = [];
+  it('announces every waypoint once, a little before it, with the heading to fly after it', () => {
+    const tracked = trackingRoute(plan);
+    const wps = tracked.waypoints;
+    const last = wps.length - 1;
+    const said: Array<{ leg: number; text: string; distNm: number }> = [];
     let s = initialAlertState();
     let prevLeg: number | undefined;
     let now = 0;
-    for (let i = 1; i < w.length; i++) {
-      const brg = calculateBearingDeg(w[i - 1].lat, w[i - 1].lon, w[i].lat, w[i].lon);
-      const len = calculateDistanceNm(w[i - 1].lat, w[i - 1].lon, w[i].lat, w[i].lon);
-      for (let d = 0; d < len; d += 1) {
-        const p = destinationPoint(w[i - 1].lat, w[i - 1].lon, d, brg);
-        const sample: SimSample = { lat: p.lat, lon: p.lon, altMslFt: w[i].altFt, aglFt: 2000, headingTrueDeg: brg, groundSpeedKts: 450, iasKts: 450, vsFpm: 0, onGround: false, t: 0 };
-        const progress = computeProgress(plan, sample, prevLeg);
+    for (let i = 1; i < wps.length; i++) {
+      const brg = calculateBearingDeg(wps[i - 1].lat, wps[i - 1].lon, wps[i].lat, wps[i].lon);
+      const len = calculateDistanceNm(wps[i - 1].lat, wps[i - 1].lon, wps[i].lat, wps[i].lon);
+      for (let d = 0; d < len; d += 0.25) {
+        const p = destinationPoint(wps[i - 1].lat, wps[i - 1].lon, d, brg);
+        const sample: SimSample = { lat: p.lat, lon: p.lon, altMslFt: wps[i].altFt, aglFt: 2000, headingTrueDeg: brg, groundSpeedKts: 450, iasKts: 450, vsFpm: 0, onGround: false, t: now };
+        const progress = computeProgress(tracked, sample, prevLeg);
         prevLeg = progress?.legIndex;
         now += 1000;
-        const r = nextAlerts(s, { plan, sample, progress, nowMs: now, say });
+        const r = nextAlerts(s, { plan: tracked, sample, progress, nowMs: now, say });
         s = r.state;
-        for (const al of r.alerts) if (al.kind === 'waypoint') spoken.push(al.text);
+        for (const a of r.alerts) if (a.kind === 'waypoint') said.push({ leg: progress!.legIndex, text: a.text, distNm: progress!.distToNextNm });
       }
     }
-    expect(spoken.length).toBeGreaterThan(2);
-    expect(spoken.some((t) => t.startsWith('low level entry'))).toBe(true);
-    expect(spoken.some((t) => /turn (left|right), heading [a-z ]+/.test(t))).toBe(true);
-    expect(spoken.some((t) => t.includes('I P foxtrot'))).toBe(true);
+    // Each waypoint at most once, never the last one (the arrival fix has its own call), always with a heading
+    const legs = said.map((x) => x.leg);
+    expect(new Set(legs).size).toBe(legs.length);
+    expect(legs.every((l) => l >= 1 && l < last)).toBe(true);
+    for (const x of said) expect(x.text).toMatch(/heading [a-z ]+$/);
+    // Every waypoint of the route that has a leg of some length before it is called
+    const longLegs = wps.map((w, i) => i).filter((i) => i >= 1 && i < last && wps[i].legDistNm >= 4);
+    for (const i of longLegs) expect(legs).toContain(i);
+    expect(legs.length).toBeGreaterThan(longLegs.length * 0.9);
+    // On time: 25 s at 450 kt is 3.1 NM, never closer than 1.5 NM (the next leg is taken there) and not much earlier
+    for (const x of said.filter((y) => wps[y.leg].legDistNm >= 6)) {
+      expect(x.distNm).toBeLessThanOrEqual(3.1 + 0.3);
+      expect(x.distNm).toBeGreaterThan(1.5);
+    }
+    // A turn is called as a turn, a straight bit gives only the heading; the main fixes are named
+    expect(said.some((x) => /^turn (left|right), heading /.test(x.text))).toBe(true);
+    expect(said.some((x) => /^low level entry, /.test(x.text))).toBe(true);
+    expect(said.some((x) => /^I P foxtrot, /.test(x.text))).toBe(true);
+  });
+
+  it('calls the waypoint at the same time before it whatever the speed (lead of about 25 s, never under 2.2 NM)', () => {
+    const tracked = trackingRoute(plan);
+    const k2 = tracked.waypoints.findIndex((x, i) => i > 4 && i < tracked.waypoints.length - 2 && x.type === 'CHECKPOINT' && x.legDistNm > 12);
+    const a = tracked.waypoints[k2 - 1];
+    const b = tracked.waypoints[k2];
+    const brg = calculateBearingDeg(a.lat, a.lon, b.lat, b.lon);
+    const call = (gs: number, distNm: number) => {
+      const p = destinationPoint(b.lat, b.lon, distNm, (brg + 180) % 360);
+      const sample: SimSample = { lat: p.lat, lon: p.lon, altMslFt: b.altFt, aglFt: 2000, headingTrueDeg: brg, groundSpeedKts: gs, iasKts: gs, vsFpm: 0, onGround: false, t: 0 };
+      const progress = computeProgress(tracked, sample, k2);
+      return nextAlerts(initialAlertState(), { plan: tracked, sample, progress, nowMs: 1000, say }).alerts.filter((x) => x.kind === 'waypoint').length;
+    };
+    // 450 kt: lead 3.1 NM; 250 kt: 25 s is 1.7 NM, so the 2.2 NM minimum is used; 600 kt: 4.2 NM
+    expect(call(450, 4)).toBe(0);
+    expect(call(450, 3)).toBe(1);
+    expect(call(250, 3)).toBe(0);
+    expect(call(250, 2.1)).toBe(1);
+    expect(call(600, 5)).toBe(0);
+    expect(call(600, 4)).toBe(1);
+  });
+
+  it('tries a waypoint call again when the voice was busy, and not twice when it was spoken', () => {
+    const tracked = trackingRoute(plan);
+    const k2 = tracked.waypoints.findIndex((x, i) => i > 4 && i < tracked.waypoints.length - 2 && x.legDistNm > 12);
+    const a = tracked.waypoints[k2 - 1];
+    const b = tracked.waypoints[k2];
+    const brg = calculateBearingDeg(a.lat, a.lon, b.lat, b.lon);
+    const at = (distNm: number) => {
+      const p = destinationPoint(b.lat, b.lon, distNm, (brg + 180) % 360);
+      const sample: SimSample = { lat: p.lat, lon: p.lon, altMslFt: b.altFt, aglFt: 2000, headingTrueDeg: brg, groundSpeedKts: 450, iasKts: 450, vsFpm: 0, onGround: false, t: 0 };
+      return { sample, progress: computeProgress(tracked, sample, k2) };
+    };
+    const first = nextAlerts(initialAlertState(), { plan: tracked, ...at(3), nowMs: 1000, say });
+    expect(first.alerts.length).toBe(1);
+    // Spoken: the next reading says nothing more about it
+    const second = nextAlerts(first.state, { plan: tracked, ...at(2.9), nowMs: 2000, say });
+    expect(second.alerts).toEqual([]);
+    // Not spoken (the app puts the old "announced" back): the next reading tries again
+    const retry = nextAlerts({ ...first.state, announced: undefined }, { plan: tracked, ...at(2.9), nowMs: 2000, say });
+    expect(retry.alerts.length).toBe(1);
   });
 });
 

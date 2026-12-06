@@ -14,7 +14,7 @@ import { MissionProfileSelector } from './components/MissionProfileSelector';
 import { IcaoAutocomplete } from './components/IcaoAutocomplete';
 import { SortieDurationSelector } from './components/SortieDurationSelector';
 import { LiveWeatherStatusIndicator } from './components/WeatherModeSelector';
-import { getAirportByIcao, initStaticCsv } from './data/airports';
+import { getAirportByIcao, initStaticCsv, setRunwayFixes } from './data/airports';
 import { generateMilitaryFlightPlan } from './utils/routeGenerator';
 import { calculateDistanceNm } from './utils/geo';
 import { fetchLiveAirportWeather, getNeutralWeather } from './utils/weatherService';
@@ -83,6 +83,8 @@ export default function App() {
   const [errorInfo, setErrorInfo] = useState<AppErrorInfo | null>(null);
   const whatsNew = useWhatsNew();
   const { settings, update: updateSettings } = useSettings();
+  // Runway numbers the simulator has differently from the data (Settings > Runway numbers), applied before anything is planned
+  setRunwayFixes(settings.runwayFixes);
 
   // Saved missions and the history of flown flights
   const [libraryOpen, setLibraryOpen] = useState(false);

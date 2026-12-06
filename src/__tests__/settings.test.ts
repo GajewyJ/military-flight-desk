@@ -33,6 +33,14 @@ describe('parseSettings', () => {
     expect(parseSettings('{"planEndsBeforeAirfield":"no"}').planEndsBeforeAirfield).toBe(true);
   });
 
+  it('keeps the runway number fixes, and only valid ones', () => {
+    expect(DEFAULT_SETTINGS.runwayFixes).toEqual({});
+    expect(parseSettings('{}').runwayFixes).toEqual({});
+    expect(parseSettings('{"runwayFixes":{"epks":{"12":"11","30":"29"}}}').runwayFixes).toEqual({ EPKS: { '12': '11', '30': '29' } });
+    expect(parseSettings('{"runwayFixes":{"EPKS":{"99":"11"}}}').runwayFixes).toEqual({});
+    expect(parseSettings('{"runwayFixes":"no"}').runwayFixes).toEqual({});
+  });
+
   it('has the spoken alerts on unless they were switched off', () => {
     expect(DEFAULT_SETTINGS.voiceAlerts).toBe(true);
     expect(parseSettings('{"voiceAlerts":false}').voiceAlerts).toBe(false);
