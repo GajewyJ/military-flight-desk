@@ -26,6 +26,8 @@ import { NavLogTable } from './components/NavLogTable';
 import { AltitudeProfile } from './components/AltitudeProfile';
 import { FlightDebrief } from './components/FlightDebrief';
 import { LibraryDialog } from './components/LibraryDialog';
+import { MobileDialog } from './components/MobileDialog';
+import { useMobileLink } from './hooks/useMobileLink';
 import { libraryAvailable, writeItem } from './utils/library';
 import { flightId, flightMeta, packFlight } from './utils/flightHistory';
 import type { RecPoint } from './utils/flightRecorder';
@@ -88,6 +90,7 @@ export default function App() {
 
   // Saved missions and the history of flown flights
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
   const [flightsVersion, setFlightsVersion] = useState(0);
   const [flightNote, setFlightNote] = useState<string | null>(null);
   const [viewedFlight, setViewedFlight] = useState<{ plan: GeneratedFlightPlan; points: RecPoint[] } | null>(null);
@@ -121,6 +124,8 @@ export default function App() {
 
   // Live link to the simulator (Electron app only; null in the browser)
   const live = useLiveFlight(generatedPlan, { units: settings.units, voiceAlerts: settings.voiceAlerts, onLanded: handleLanded });
+  // The mobile page for a phone (Windows app only)
+  const mobile = useMobileLink({ plan: generatedPlan, live, units: settings.units });
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   // Initialize static JSON and CSV databases silently in background
@@ -405,6 +410,16 @@ export default function App() {
         <span className="cond text-[17px] font-bold">Military Flight Desk</span>
         <span className="cond hidden md:inline text-[11px] opacity-70">Sortie planner for MSFS 2020 / 2024</span>
         <span className="flex-1" />
+        {mobile.available && (
+          <button
+            type="button"
+            onClick={() => setMobileOpen(true)}
+            title="Show the flight on your phone: map, numbers and the next waypoints"
+            className="cond h-6 px-2.5 text-[11px] border border-on-bg/60 hover:bg-on-bg hover:text-bg cursor-pointer"
+          >
+            {mobile.running ? 'Mobile \u25cf' : 'Mobile'}
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setLibraryOpen(true)}
@@ -580,6 +595,7 @@ export default function App() {
       <WhatsNewDialog state={whatsNew.state} onClose={whatsNew.close} />
       {live && generatedPlan && <FlightDebrief plan={generatedPlan} flight={live.flight} note={flightNote} />}
       {viewedFlight && viewedFlightView && <FlightDebrief plan={viewedFlight.plan} flight={viewedFlightView} />}
+      <MobileDialog open={mobileOpen} onClose={() => setMobileOpen(false)} mobile={mobile} />
       <LibraryDialog
         open={libraryOpen}
         onClose={() => setLibraryOpen(false)}

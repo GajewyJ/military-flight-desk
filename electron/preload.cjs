@@ -14,6 +14,21 @@ contextBridge.exposeInMainWorld('electronSim', {
   // Reveal saved file in OS File Explorer / Finder
   showItemInFolder: (filePath) => ipcRenderer.invoke('sim:show-item', filePath),
 
+  // The mobile page for a phone: start and stop the server, read its status, hand it the plan and the snapshots of the flight
+  mobile: {
+    start: () => ipcRenderer.invoke('mobile:start'),
+    stop: () => ipcRenderer.invoke('mobile:stop'),
+    status: () => ipcRenderer.invoke('mobile:status'),
+    newKey: () => ipcRenderer.invoke('mobile:new-key'),
+    publishPlan: (plan) => ipcRenderer.send('mobile:plan', plan),
+    publishState: (state) => ipcRenderer.send('mobile:state', state),
+    onStatus: (callback) => {
+      const handler = (_event, status) => callback(status);
+      ipcRenderer.on('mobile:status', handler);
+      return () => ipcRenderer.removeListener('mobile:status', handler);
+    },
+  },
+
   // Library of saved missions and flown flights, in the application's data folder
   library: {
     list: (kind) => ipcRenderer.invoke('library:list', kind),

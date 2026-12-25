@@ -4,6 +4,8 @@ const fs = require('fs');
 const http = require('http');
 const { createSimLink } = require('./simLink.cjs');
 const { createStore } = require('./store.cjs');
+const { createMobileServer } = require('./mobileServer.cjs');
+const os = require('os');
 
 let mainWindow = null;
 
@@ -216,6 +218,62 @@ ipcMain.handle('library:read', libraryCall((kind, id) => ({ data: getLibrary().r
 ipcMain.handle('library:write', libraryCall((kind, id, meta, data) => (getLibrary().write(kind, id, meta, data), {})));
 ipcMain.handle('library:remove', libraryCall((kind, id) => (getLibrary().remove(kind, id), {})));
 
+// ==================== MOBILE PAGE (a phone on the same network) ====================
+// A read-only web page for a phone: map, live numbers, next waypoints. Off until the pilot starts it from the app.
+let mobileServer = null;
+const mobileKeyFile = () => path.join(app.getPath('userData'), 'mobile-key.json');
+const getMobile = () => {
+  if (!mobileServer) {
+    mobileServer = createMobileServer({
+      http,
+      fs,
+      path,
+      os,
+      // The web build of the app: the mobile page is part of it
+      staticDir: path.join(__dirname, '..', 'dist'),
+      loadToken: () => {
+        try {
+          return JSON.parse(fs.readFileSync(mobileKeyFile(), 'utf8')).key;
+        } catch {
+          return null;
+        }
+      },
+      saveToken: (key) => {
+        try {
+          fs.writeFileSync(mobileKeyFile(), JSON.stringify({ key }), 'utf8');
+        } catch (err) {
+          console.error('[Mobile] could not keep the key', err && err.message);
+        }
+      },
+      onChange: (status) => {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('mobile:status', status);
+      },
+      log: (msg) => console.log(`[Mobile] ${msg}`),
+    });
+  }
+  return mobileServer;
+};
+
+const mobileCall = (fn) => async (event) => {
+  if (!fromMainWindow(event)) return { ok: false, error: 'Not allowed' };
+  try {
+    return { ok: true, status: await fn() };
+  } catch (err) {
+    const code = err && err.code;
+    return { ok: false, error: code === 'EADDRINUSE' ? 'No free port found (8787 and the next 20 are in use).' : err && err.message ? err.message : 'Failed' };
+  }
+};
+ipcMain.handle('mobile:start', mobileCall(() => getMobile().start()));
+ipcMain.handle('mobile:stop', mobileCall(() => getMobile().stop()));
+ipcMain.handle('mobile:status', mobileCall(() => getMobile().status()));
+ipcMain.handle('mobile:new-key', mobileCall(() => getMobile().newToken()));
+ipcMain.on('mobile:plan', (event, plan) => {
+  if (fromMainWindow(event) && mobileServer) mobileServer.setPlan(plan);
+});
+ipcMain.on('mobile:state', (event, state) => {
+  if (fromMainWindow(event) && mobileServer) mobileServer.setState(state);
+});
+
 // Switch the live simulator link on or off; returns its status
 ipcMain.handle('sim:link-enable', (event, on) => {
   if (!fromMainWindow(event)) return { status: 'off', detail: '' };
@@ -291,6 +349,7 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   simLink.dispose();
+  if (mobileServer) void mobileServer.stop();
 });
 
 app.on('window-all-closed', () => {

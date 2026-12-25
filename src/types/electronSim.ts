@@ -39,6 +39,31 @@ export interface SimLinkAPI {
   onStatus: (callback: (status: SimLinkStatus) => void) => () => void;
 }
 
+/** The mobile page for a phone (see electron/mobileServer.cjs). */
+export interface MobileStatus {
+  running: boolean;
+  port: number;
+  /** Phones connected now. */
+  clients: number;
+  addresses: Array<{ address: string; name: string }>;
+  /** The key that is part of the address. */
+  token: string;
+  /** The address to open on the phone, one for each network address of the PC. */
+  urls: Array<{ address: string; name: string; url: string }>;
+}
+
+export type MobileResult = { ok: true; status: MobileStatus } | { ok: false; error: string };
+
+export interface MobileAPI {
+  start: () => Promise<MobileResult>;
+  stop: () => Promise<MobileResult>;
+  status: () => Promise<MobileResult>;
+  newKey: () => Promise<MobileResult>;
+  publishPlan: (plan: unknown) => void;
+  publishState: (state: unknown) => void;
+  onStatus: (callback: (status: MobileStatus) => void) => () => void;
+}
+
 /** What is kept in the library: saved missions and the history of flown flights. */
 export type LibraryKind = 'missions' | 'flights';
 
@@ -73,6 +98,8 @@ export interface ElectronSimAPI {
   simLink?: SimLinkAPI;
   /** Missing in builds without the library. */
   library?: LibraryAPI;
+  /** Missing in builds without the mobile page. */
+  mobile?: MobileAPI;
 }
 
 declare global {
